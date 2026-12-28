@@ -1,0 +1,54 @@
+{
+  "name": "dsh-security-review",
+  "version": "0.1.0",
+  "description": "DSH 本地安全控制文档与回归测试证据核对",
+  "type": "module",
+  "main": "./lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./web/client.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "web",
+    "install.mjs",
+    "cordis.patch.yml",
+    "examples",
+    "README.md"
+  ],
+  "dsh": {
+    "client": {
+      "platform": "web",
+      "inject": ["@deepseek-ai/dsh-client-ui-commands"]
+    },
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "bin": {
+    "dsh-security-review": "lib/cli.js"
+  },
+  "engines": {
+    "dsh": "0.3.0-rc.3",
+    "node": "^24.22.3 || >=26.13.1"
+  },
+  "scripts": {
+    "build": "tsc",
+    "test": "node --test test/*.test.ts",
+    "prepack": "npm run build"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "~4.2.1",
+    "@deepseek-ai/dsh-commands": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-llm": "0.3.0-rc.3"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "4.2.1",
+    "@deepseek-ai/dsh-commands": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-llm": "0.3.0-rc.3",
+    "@types/node": "24",
+    "typescript": "5.9.3"
+  }
+}
