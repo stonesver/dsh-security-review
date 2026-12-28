@@ -1,12 +1,28 @@
-import type { Report } from './types.ts'
+import type { Report, Selection, SourceReview } from './types.ts'
 
 const run = { running: '进行中', completed: '已完成', partial: '部分完成', cancelled: '已取消', failed: '执行失败' }
 const coverage = { documented: '已记录证据', partial: '需人工确认', missing: '未覆盖' }
 const kind = { doc: '文档', test: '测试', implementation: '代码标注' }
 const review = { reviewed: 'AI 已复核', unclear: 'AI 无法确认', failed: 'AI 复核中断' }
 const scope = '已记录证据表示同时找到文档和测试，需人工确认表示材料不全，未覆盖表示本次未收集到材料。仅凭这些记录无法判断代码是否安全。'
+const sourceScope = '每段仅核对指定的业务要求与编码约定。单段结论不代表整个功能或仓库。行号经过校验，判断和建议仍需人工复核。'
+const sourceStatus = {
+  aligned: '符合约定', adjust: '建议调整', unclear: '依据不足',
+  pending: '待复核', failed: '复核失败', changed: '版本已变化',
+}
 
 function totals(report: Report) {
+  if (report.source) {
+    const { parts } = report.source
+    const counts = { aligned: 0, adjust: 0, unclear: 0, pending: 0, failed: 0, changed: 0 }
+    for (const part of parts) counts[part.status]++
+    return [
+      [sourceStatus.aligned, counts.aligned],
+      [sourceStatus.adjust, counts.adjust],
+      [sourceStatus.unclear, counts.unclear],
+      ['未完成或失效', counts.pending + counts.failed + counts.changed],
+    ] as const
+  }
   const counts = { documented: 0, partial: 0, missing: 0 }
   for (const check of report.checks) counts[check.status]++
   return [
@@ -17,16 +33,46 @@ function totals(report: Report) {
   ] as const
 }
 
+function location(file: Selection) {
+  return file.path + ':' + file.start + '-' + file.end
+}
+
 function metadata(report: Report) {
   const skipped = Object.entries(report.skipped).map(([reason, n]) => `${reason} ${n}`)
-  const fields: [string, string][] = [
+  const fields: [string, string][] = []
+  const source = report.source
+  if (source) {
+    fields.push(
+      ['复核项', source.title + ' · ' + source.control],
+      ['业务要求', source.expectation],
+      ['编码约定', source.standard],
+      ['指定实现', location(source.target)],
+    )
+    if (source.context) fields.push(['关联文件', location(source.context)])
+    fields.push(['脱敏行数', String(source.redacted)])
+  }
+  fields.push(
     ['语言', report.languages.join('、') || '未识别'],
     ['跳过', skipped.join('、') || '无'],
     ['AI 复核', report.model || '未启用'],
     ['报告编号', report.id],
-  ]
+  )
   if (report.previous) fields.push(['上次报告', report.previous])
   return fields
+}
+
+function sourceSections(source: SourceReview) {
+  return source.parts.map(part => {
+    const heading = '第 ' + (part.start === part.end ? part.start : part.start + '–' + part.end) + ' 行'
+    const refs = part.lines.map(n => source.target.path + ':' + n)
+    const context = source.context
+    if (context) refs.push(...part.contextLines.map(n => context.path + ':' + n))
+    const fields: [string, string][] = []
+    if (part.status !== 'changed' && refs.length) fields.push(['代码位置', refs.join('、')])
+    if (part.reason) fields.push(['判断依据', part.reason])
+    if (part.suggestion) fields.push([part.status === 'adjust' ? '修复建议' : '验证建议', part.suggestion])
+    return { heading, status: sourceStatus[part.status], fields }
+  })
 }
 
 function html(value: string) {
@@ -43,13 +89,20 @@ function md(value: string) {
 
 export function renderMarkdown(report: Report): string {
   const lines = [
-    `# 安全规范审查 · ${md(report.project)}`, '',
+    `# ${report.source ? '源码规范复核' : '安全规范审查'} · ${md(report.project)}`, '',
     `${run[report.status]} · ${md(report.createdAt)}`, '',
     totals(report).map(([name, n]) => `${name} **${n}**`).join('　'), '',
-    scope, '',
+    report.source ? sourceScope : scope, '',
     ...metadata(report).map(([name, value]) => `- **${name}**　${md(value)}`), '',
   ]
   if (report.note) lines.push(`> ${md(report.note)}`, '')
+  if (report.source) {
+    for (const { heading, status, fields } of sourceSections(report.source)) {
+      lines.push(`## ${heading} · ${status}`, '')
+      for (const [label, value] of fields) lines.push(`**${label}**　${md(value)}`, '')
+    }
+    return lines.join('\n')
+  }
   if (!report.checks.length) lines.push('暂无审查记录。', '')
   for (const check of report.checks) {
     lines.push(`## ${md(check.title)} · ${coverage[check.status]}`, '', `**要求**　${md(check.requirement)}`, '')
@@ -110,7 +163,13 @@ b{margin-right:.7rem;color:#135441}
 `
 
 export function renderHTML(report: Report): string {
-  const sections = report.checks.map((check, index) => {
+  const title = report.source ? '源码规范复核' : '安全规范审查'
+  const sections = report.source ? sourceSections(report.source).map(({ heading, status, fields }, index) =>
+    `<article><small>${String(index + 1).padStart(2, '0')}</small><div>
+      <h2>${heading}<span>${status}</span></h2>
+      ${fields.map(([label, value]) => `<p><b>${label}</b>${html(value)}</p>`).join('')}
+    </div></article>`
+  ) : report.checks.map((check, index) => {
     const items = check.evidence.map(item =>
       `<li><span>${html(item.id)} · ${kind[item.kind]}</span><code>${html(item.path)}:${item.line}</code></li>`
     ).join('')
@@ -127,12 +186,12 @@ export function renderHTML(report: Report): string {
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>安全规范审查 · ${html(report.project)}</title><style>${style}</style></head>
+<title>${title} · ${html(report.project)}</title><style>${style}</style></head>
 <body><main>
-<header><span>DSH　/　安全规范审查</span><span>${run[report.status]}</span></header>
+<header><span>DSH　/　${title}</span><span>${run[report.status]}</span></header>
 <h1>${html(report.project)}</h1><time>${html(report.createdAt)}</time>
 <dl class="counts">${totals(report).map(([label, n]) => `<div><dt>${label}</dt><dd>${n}</dd></div>`).join('')}</dl>
-<p class="scope">${scope}</p>
+<p class="scope">${report.source ? sourceScope : scope}</p>
 <dl class="meta">${metadata(report).map(([label, value]) => `<dt>${label}</dt><dd>${html(value)}</dd>`).join('')}</dl>
 ${report.note ? `<aside>${html(report.note)}</aside>` : ''}
 ${sections.join('\n') || '<p>暂无审查记录。</p>'}

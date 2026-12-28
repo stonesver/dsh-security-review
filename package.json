@@ -1,7 +1,7 @@
 {
   "name": "dsh-security-review",
-  "version": "0.1.0",
-  "description": "DSH 本地安全控制文档与回归测试证据核对",
+  "version": "0.2.0",
+  "description": "DSH 本地源码规范复核、业务验收条件和回归测试证据核对",
   "type": "module",
   "main": "./lib/index.js",
   "exports": {

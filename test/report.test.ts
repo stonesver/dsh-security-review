@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { renderHTML, renderMarkdown } from '../src/report.ts'
-import type { Report } from '../src/types.ts'
+import type { Report, SourcePart, SourceReview } from '../src/types.ts'
 
 const report: Report = {
   id: 'r2', previous: 'r1', project: '示例', createdAt: '2026-01-01T12:00:00Z',
@@ -71,5 +71,45 @@ test('repository names, paths and model text stay inert in both formats', () => 
     assert.ok(result.includes('&lt;img src=x&gt;.md:2'))
     assert.ok(result.includes('&lt;script&gt;'))
     assert.ok(result.includes('AI 无法确认'))
+  }
+})
+
+const part: SourcePart = {
+  start: 12, end: 19, status: 'adjust', lines: [13, 15], contextLines: [4],
+  reason: '字段名称与约定不一致。', suggestion: '统一字段名称并验证格式。',
+}
+const source: SourceReview = {
+  title: '审计日志', control: 'audit', standard: '统一审计事件字段', expectation: '记录订单变更',
+  target: { path: 'src/orders.ts', start: 12, end: 29, version: 'v1' },
+  context: { path: 'src/fields.ts', start: 3, end: 6, version: 'v2' },
+  redacted: 2,
+  parts: [part, { ...part, start: 20, end: 29, status: 'aligned', lines: [22], contextLines: [],
+    reason: '字段名称符合约定。', suggestion: '核对回归测试。' }],
+}
+
+test('source reports show the business requirement, code references and actionable advice', () => {
+  for (const render of [renderMarkdown, renderHTML]) {
+    const output = render({ ...report, source })
+    for (const text of [
+      '源码规范复核', '单段结论不代表整个功能或仓库', '业务要求', source.expectation, source.standard,
+      'src/orders.ts:12-29', 'src/fields.ts:3-6', 'src/orders.ts:13', 'src/orders.ts:15', 'src/fields.ts:4',
+      '建议调整', '符合约定', '判断依据', part.reason, '修复建议', part.suggestion, '验证建议', '脱敏行数',
+    ]) assert.ok(output.includes(text), text)
+    assert.doesNotMatch(output, /未覆盖|已记录证据|权限规范|回归用例/)
+  }
+})
+
+test('source reports distinguish pending, changed and incomplete parts, and escape untrusted text', () => {
+  const text = '<script>test</script>\n## ![img](https://example.org/a)'
+  const parts = (['pending', 'failed', 'changed', 'unclear'] as const).map((status, i) => ({
+    ...part, start: 12 + i, end: 12 + i, status, reason: text, suggestion: text,
+    lines: status === 'changed' ? [14] : [], contextLines: [],
+  }))
+  for (const render of [renderMarkdown, renderHTML]) {
+    const output = render({ ...report, source: { ...source, context: undefined, expectation: text, parts } })
+    for (const label of ['待复核', '复核失败', '版本已变化', '依据不足', '&lt;script&gt;']) assert.ok(output.includes(label))
+    assert.doesNotMatch(output, /<script>|<img\b|关联文件|src\/orders\.ts:14/)
+    if (render === renderMarkdown) assert.doesNotMatch(output, /!\[img\]|\n## !|https:\/\//)
+    assert.match(output, /未完成或失效(?: \*\*|<\/dt><dd>)3/)
   }
 })

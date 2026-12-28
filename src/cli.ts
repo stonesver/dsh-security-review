@@ -4,7 +4,7 @@ import { createRun, execute, ReviewError, summary } from './run.ts'
 
 const target = process.argv[2]
 if (!target || process.argv.length !== 3 || target === '--help') {
-  console.log('用法  dsh-security-review "本机项目目录"\n离线核对文档、测试和显式控制标注。通过 DSH 的 /security-review ai 命令启用模型复核。')
+  console.log('用法  dsh-security-review "本机项目目录"\n离线核对文档、测试和显式控制标注。使用 DSH 的 /security-review source-ai 复核指定源码。')
   process.exitCode = target === '--help' ? 0 : 2
 } else {
   const controller = new AbortController()

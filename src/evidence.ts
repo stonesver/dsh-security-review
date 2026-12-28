@@ -4,7 +4,7 @@ import { lstat, open, opendir } from 'node:fs/promises'
 import { extname, join, resolve } from 'node:path'
 import type { Check, Evidence, Report } from './types.ts'
 
-const controls = [
+export const controls = [
   ['authn', '身份认证', '明确哪些操作要求登录，以及如何确认用户身份。', /身份认证|登录验证|用户认证|\b(authn|authentication|sign in|login)\b/],
   ['authz', '权限校验', '写明角色或资源权限的授权规则，并用不同角色的用例记录预期。', /权限(校验|控制|检查|验证)|访问控制|鉴权|授权策略|\b(authz|authori[sz]ation|access control|permission checks?|rbac)\b/],
   ['validation', '输入校验', '约定输入的类型和范围，并记录边界值的预期处理。', /(输入|参数|请求)(校验|验证)|\b((input|request|parameter) validation|validate (input|request|parameters?))\b/],
@@ -12,7 +12,7 @@ const controls = [
   ['audit', '审计日志', '写明需要留痕的业务操作和审计记录的必要字段。', /审计(日志|记录|事件)|操作审计|\baudit (logs?|trail|events?|logging)\b/],
 ] as const
 
-const languages = new Map<string, string>()
+export const languages = new Map<string, string>()
 for (const [language, extensions] of Object.entries({
   TypeScript: 'ts mts cts tsx', JavaScript: 'js cjs mjs jsx', Python: 'py', Go: 'go',
   Java: 'java', Kotlin: 'kt kts', Scala: 'scala', Rust: 'rs', 'C#': 'cs', PHP: 'php',
@@ -24,7 +24,7 @@ const ignored = new Set([
   'node_modules', 'vendor', 'third_party', 'third-party', 'venv', '__pycache__',
   'target', 'dist', 'out', 'bin', 'obj', 'build', 'coverage', 'generated', 'pods',
 ])
-const privateName = /(^|[._-])(env|secret[s]?|credentials?|private[-_]?key|id_rsa|keystore|passwords?)([._-]|$)/i
+export const privateName = /(^|[._-])(env|secret[s]?|credentials?|private[-_]?key|id_rsa|keystore|passwords?)([._-]|$)/i
 const testPath = /(^|[/_.-])(__tests__|tests?|specs?)([/_.-]|$)|(?:Tests?|Spec)\.\w+$|(?:^|\/)Test[A-Z][^/]*\.\w+$/
 
 function testName(line: string, previous: string): string | undefined {

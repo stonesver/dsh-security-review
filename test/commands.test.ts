@@ -9,7 +9,7 @@ import Commands from '@deepseek-ai/dsh-commands'
 import * as plugin from '../src/index.ts'
 import type { Report } from '../src/types.ts'
 
-async function host(t: TestContext, finish = 'stop') {
+async function host(t: TestContext, finish = 'stop', sourceReply?: object) {
   const cwd = await mkdtemp(join(tmpdir(), 'review-test-'))
   const home = join(cwd, 'home')
   const original = process.env.DSH_HOME
@@ -23,8 +23,10 @@ async function host(t: TestContext, finish = 'stop') {
   })
   const project = join(cwd, 'demo orders')
   await mkdir(project)
-  await writeFile(join(project, 'README.md'), '# 订单权限校验\n仅限演示正文')
-  await writeFile(join(project, 'order.test.ts'), "test('订单权限校验覆盖不同角色', () => {})")
+  if (!sourceReply) {
+    await writeFile(join(project, 'README.md'), '# 订单权限校验\n仅限演示正文')
+    await writeFile(join(project, 'order.test.ts'), "test('订单权限校验覆盖不同角色', () => {})")
+  }
   const calls: any[] = []
   ctx.provide('llm', {
     async prepareCall(config) {
@@ -33,7 +35,7 @@ async function host(t: TestContext, finish = 'stop') {
         async *stream(request) {
           calls.push(request)
           if (finish === 'wait') await once(request.signal, 'abort')
-          const text = JSON.stringify({ status: 'reviewed', summary: '文档与测试标题一致', refs: ['E1', 'E2'] })
+          const text = JSON.stringify(sourceReply ?? { status: 'reviewed', summary: '文档与测试标题一致', refs: ['E1', 'E2'] })
           yield { type: 'text-delta', index: 0, text }
           if (finish !== 'missing') yield { type: 'finish', reason: { kind: finish } }
         },
@@ -112,4 +114,55 @@ test('only the owning session can cancel an active model stream', async t => {
   assert.equal((await command('cancel')).kind, 'success')
   assert.equal(calls[0].signal.aborted, true)
   assert.equal((await report(text)).status, 'cancelled')
+})
+
+const sourceReply = {
+  status: 'aligned', lines: [3], contextLines: [1],
+  reason: '编辑权限与角色要求一致', suggestion: '补充阅读者的回归测试',
+}
+
+test('source-ai sends only the selected implementation and context without relying on docs or tests', async t => {
+  const { project, command, report, calls, events } = await host(t, 'stop', sourceReply)
+  await writeFile(join(project, 'order.ts'), [
+    'const outsideBefore = 1',
+    'export function canEdit(role: string) {',
+    '  return role === editorRole',
+    '}',
+    'const outsideAfter = 2',
+  ].join('\n'))
+  await writeFile(join(project, 'roles.ts'), "export const editorRole = 'manager'\nconst outsideContext = 3")
+  const expectation = '仅管理员可以编辑订单'
+  const started = await command('source-ai authz demo orders/order.ts:2-3 | ' + expectation + ' | demo orders/roles.ts:1-1')
+  assert.equal(started.kind, 'success', started.text)
+  const result = await report(started.text)
+  assert.equal(result.status, 'completed')
+  assert.equal(calls.length, 1)
+  const [request] = calls
+  assert.equal(request.tools, undefined)
+  assert.equal(request.messages.length, 1)
+  const payload = JSON.stringify(request.messages)
+  for (const fragment of ['canEdit', 'return role === editorRole', "editorRole = 'manager'", expectation]) {
+    assert.ok(payload.includes(fragment), fragment)
+  }
+  assert.doesNotMatch(payload, /demo orders|order\.ts|roles\.ts|outsideBefore|outsideAfter|outsideContext/)
+  const source = result.source!
+  assert.equal(source.expectation, expectation)
+  assert.match(source.target.path, /^(?:demo orders\/)?order\.ts$/)
+  assert.match(source.context!.path, /^(?:demo orders\/)?roles\.ts$/)
+  const [{ status, lines, contextLines, reason, suggestion }] = source.parts
+  assert.deepEqual({ status, lines, contextLines, reason, suggestion }, sourceReply)
+  assert.doesNotMatch(JSON.stringify(result), /canEdit|editorRole|outsideContext/)
+  assert.equal((await command('report ' + result.id, 'other')).kind, 'error')
+  assert.equal((await command('report ' + result.id)).kind, 'success')
+  assert.doesNotMatch(JSON.stringify(events), /demo orders|canEdit|editorRole|仅管理员可以编辑订单/)
+})
+
+test('source-ai never accepts a truncated stream even if the reply looks complete', async t => {
+  const { project, command, report } = await host(t, 'max-tokens', { ...sourceReply, lines: [1], contextLines: [] })
+  await writeFile(join(project, 'order.ts'), "export const canEdit = (role: string) => role === 'manager'")
+  const started = await command('source-ai authz demo orders/order.ts:1-1 | 仅管理员可以编辑订单')
+  assert.equal(started.kind, 'success', started.text)
+  const result = await report(started.text)
+  assert.equal(result.status, 'partial')
+  assert.equal(result.source?.parts[0].status, 'failed')
 })
