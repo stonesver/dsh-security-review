@@ -1,9 +1,0 @@
-node_modules/
-lib/
-.runtime/
-dist/
-.DS_Store
-__pycache__/
-*.tgz
-.env*
-*.log
